@@ -1,0 +1,75 @@
+Phân tích lỗi gio_mon.py
+
+Quy ước: n là số món trong giỏ lúc gọi hàm. Các bảng chạy tay đều lấy từ việc chạy lại đúng mã cũ.
+
+1. pop(0) của mã cũ trên ["A", "B", "C"]
+
+Ban đầu _data = ["A", "B", "C"], _size = 3. pop(0): index = 0, value = "A", rồi vòng dịch j từ 0 đến 1:
+
+j	Lệnh	_data sau lệnh
+0	_data[0] = _data[1]	["B", "B", "C"]
+1	_data[1] = _data[2]	["B", "C", "C"]
+
+Kết quả sau vòng dịch: _data = ["B", "C", "C"], _size = 3, moves = 2. Hàm trả về "A" (đúng), nhưng giỏ vẫn có 3 món B, C, C: ô cuối bị lặp.
+
+Thiếu hai bước so với đặc tả:
+
+Giảm size: self._size -= 1.
+Đặt ô cuối vừa bỏ trống về None: self._data[self._size] = None, để không giữ tham chiếu thừa.
+
+Phải làm theo thứ tự này: giảm size trước, rồi mới dùng size mới làm chỉ số ô cuối.
+
+2. Vì sao pop() trả đúng "Chè" mà giỏ vẫn còn "Chè"
+
+Giỏ ["Phở bò", "Trà đá", "Bánh mì", "Trà đá", "Chè"], pop() mặc định index = -1. _normalize_index đổi thành -1 + 5 = 4 (hợp lệ), value = "Chè". Vòng dịch là range(4, 4), rỗng vì món cuối không có món nào phía sau cần dồn, nên không có phép gán nào. Hàm trả "Chè" đúng, nhưng _size vẫn là 5 và _data[4] vẫn là "Chè", nên items() vẫn thấy món này. Tôi đã chạy lại: _size = 5, moves = 0.
+
+Đây là lỗi dễ bỏ sót nhất: trả về đúng giá trị che khuất việc không giảm size. Kịch bản chạy thử cũng cho thấy hậu quả tích lũy: lần pop(0) sau đó dồn từ giỏ vẫn đủ 5 món và để món cuối lặp.
+
+3. remove("Trà đá") của mã cũ
+
+Giỏ ["Trà đá", "Bánh mì", "Trà đá", "Chè", "Chè"] (hình dạng giỏ sau hai lần pop; ở mã cũ _size vẫn là 5). range(self._size) chỉ được tính một lần là range(5).
+
+j	_data[j]	Khớp?	_size	_data sau vòng	checks	moves
+0	Trà đá	có, gọi pop(0)	5	[Bánh mì, Trà đá, Chè, Chè, Chè]	1	4
+1	Trà đá	có, gọi pop(1)	5	[Bánh mì, Chè, Chè, Chè, Chè]	2	7
+2	Chè	không	5	không đổi	3	7
+3	Chè	không	5	không đổi	4	7
+4	Chè	không	5	không đổi	5	7
+
+Kết quả cuối: ['Bánh mì', 'Chè', 'Chè', 'Chè', 'Chè']. Đây chính là giỏ hỏng khách thấy.
+
+Vì sao không dừng sau lần khớp đầu: sau self.pop(j) không có return hay break, nên vòng lặp tiếp tục. Ở bước j = 0 món "Trà đá" thứ hai dồn lên chỉ số 1; vòng lặp tăng j lên 1 và gặp lại đúng nó nên xóa luôn. Kết hợp với lỗi pop không giảm size, mỗi lần xóa còn nhân bản món cuối. Ngoài ra khi không thấy món, hàm không báo ValueError (kết thúc vòng lặp là hết).
+
+4. Nếu chỉ sửa pop mà remove vẫn không dừng
+
+Tôi thử bản remove không dừng với pop đã đúng:
+
+Giỏ ban đầu	Xóa "Trà"	Kết quả	Số lượt so sánh
+[Trà, Trà, Chè] (hai ly liền nhau)	không dừng	[Trà, Chè]	3
+[Trà, Chè, Trà] (không liền nhau)	không dừng	[Chè] (xóa cả hai)	3
+[Trà, Trà, Trà]	không dừng	[Trà] (xóa hai ly)	3
+
+Với hai ly liền nhau, khi xóa ly thứ nhất, ly thứ hai dồn lên đúng chỉ số vừa xét (j), còn vòng lặp tăng sang j + 1, nên ly thứ hai bị bỏ qua. Kết quả trông đúng nhưng chỉ vì sự bỏ qua đó: đúng do trùng hợp. Với các ly không liền nhau thì bị xóa hết; với ba ly liền nhau thì xóa hai ly xen kẽ. Hành vi phụ thuộc vị trí các món trùng, và số lượt so sánh luôn là n thay vì dừng ở lần khớp đầu. Đặc tả list.remove yêu cầu xóa đúng một món đầu tiên, nên chỉ có return ngay sau pop mới đúng ở mọi trường hợp. Test test_remove_chi_xoa_lan_dau kiểm tra điều này bằng checks == 2.
+
+5. Số checks, moves và Big-O của remove
+
+Đo trên giỏ 5 món A B C D E sau khi sửa (n = 5):
+
+Món cần xóa	Vị trí i	checks	moves	Kết quả
+Ở đầu (A)	0	1	4	xóa được
+Ở giữa (C)	2	3	2	xóa được
+Ở cuối (E)	4	5	0	xóa được
+Không có		5	0	ValueError("không tìm thấy món")
+
+Tổng quát khi món ở vị trí i (đếm từ 0): checks = i + 1 và moves = n − i − 1, nên checks + moves = n ở mọi vị trí. Tôi đã kiểm tra đẳng thức này trên 20.000 tình huống ngẫu nhiên so với list thật. Khi không có món: checks = n, moves = 0.
+
+Big-O: remove là O(n) ở trường hợp xấu nhất và trung bình. Món ở đầu chỉ cần 1 lần so sánh nhưng phải dồn n − 1 tham chiếu; món ở cuối không phải dồn gì nhưng phải so sánh n lần; món không có phải so sánh n lần. Vì vậy không có vị trí nào làm remove rẻ hơn O(n) khi tính cả so sánh và dịch chuyển. pop(index) là O(n − index): pop() ở cuối chỉ O(1), còn pop(0) là O(n).
+
+6. Bốn bộ dữ liệu thử
+#	Tình huống	Hành động	Mong đợi
+1	Giỏ một món ["Món"]	pop()	trả "Món", len == 0, _data == [None]
+2	Giỏ rỗng Basket()	pop()	IndexError("Chỉ số ngoài phạm vi phần tử")
+3	Hai món trùng liền nhau ["Phở", "Trà", "Trà", "Chè"]	remove("Trà")	["Phở", "Trà", "Chè"], checks == 2, moves == 2
+4	Bỏ món không có ["A", "B", "C", "D", "E"]	remove("Z")	ValueError("không tìm thấy món"), giỏ giữ nguyên, checks == 5, moves == 0
+
+Cả bốn bộ đã chạy và đúng. Ngoài ra, tôi đối chiếu pop(i) (kể cả chỉ số âm và chỉ số sai) và remove với list.pop, list.remove thật trên 20.000 giỏ ngẫu nhiên: nội dung, ngoại lệ, số lần dịch và số lần so sánh đều khớp, và mọi ô sau _size luôn là None. python gio_mon.py in khớp bốn dòng của đề, và pytest -q xanh cả 4 test.
